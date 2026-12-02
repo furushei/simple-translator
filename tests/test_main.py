@@ -135,7 +135,12 @@ class TestConstants(unittest.TestCase):
         self.assertIn(DEFAULT_MODEL, MODEL_NAMES)
 
     def test_model_names_include_gpt(self):
-        self.assertIn("gpt-5.6", MODEL_NAMES)
+        # Check for any GPT model rather than a specific id, since the exact
+        # ids listed depend on the contents of config.toml.
+        self.assertTrue(
+            any(name.startswith("gpt-") for name in MODEL_NAMES),
+            f"No GPT model found in MODEL_NAMES: {MODEL_NAMES}",
+        )
 
     def test_max_tokens_options_loaded(self):
         self.assertIn(MAX_TOKENS, MAX_TOKENS_OPTIONS)
