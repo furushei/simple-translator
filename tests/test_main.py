@@ -117,7 +117,7 @@ class TestConstants(unittest.TestCase):
         self.assertEqual(DEFAULT_MODEL, "claude-haiku-5-5")
 
     def test_max_tokens(self):
-        self.assertEqual(MAX_TOKENS, 2048)
+        self.assertEqual(MAX_TOKENS, 16000)
 
     def test_language_prompts_contains_japanese(self):
         self.assertIn("Japanese", LANGUAGE_PROMPTS)

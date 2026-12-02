@@ -56,8 +56,8 @@ models = [
     "gpt-6.1-terra",
     "gpt-6-luna",
 ]
-max_tokens = 2048
-max_tokens_options = [512, 1024, 2048, 4096, 8192]
+max_tokens = 16000
+max_tokens_options = [4000, 8000, 16000, 32000]
 
 [languages]
 Japanese = "Japanese"
@@ -68,9 +68,12 @@ The API provider is inferred from the model id prefix: `claude-*` models use
 the Anthropic API (`ANTHROPIC_API_KEY`) and `gpt-*` models use the OpenAI API
 (`OPENAI_API_KEY`).
 
-Note: for GPT models, the max-tokens budget also covers the model's
-internal reasoning tokens, so a small value can leave no room for visible
-output. A Max Tokens value of 2048 or higher is recommended for GPT models.
+Note: the default models (both Claude and GPT) think before answering, and
+the max-tokens budget also covers these thinking/reasoning tokens. A small
+value can cut the translation short or leave no room for visible output, so
+the default is 16000. You are billed only for the tokens actually generated,
+not for the limit, so a higher value does not make short translations cost
+more.
 
 If `config.toml` is missing or invalid, the app falls back to its built-in
 defaults. If you have customized `models` in an existing `config.toml`, add

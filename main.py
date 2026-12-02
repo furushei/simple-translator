@@ -29,8 +29,8 @@ DEFAULT_CONFIG = {
         "gpt-6-luna",
     ],
     "default_model": "claude-haiku-5-5",
-    "max_tokens": 2048,
-    "max_tokens_options": [512, 1024, 2048, 4096, 8192],
+    "max_tokens": 16000,
+    "max_tokens_options": [4000, 8000, 16000, 32000],
     "languages": {
         "Japanese": "Japanese",
         "English": "English",

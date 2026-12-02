@@ -22,10 +22,10 @@ models = [
 ]
 
 # Default value for the "Max Tokens" selector.
-max_tokens = 2048
+max_tokens = 16000
 
 # Choices shown in the "Max Tokens" dropdown.
-max_tokens_options = [512, 1024, 2048, 4096, 8192]
+max_tokens_options = [4000, 8000, 16000, 32000]
 
 # Target languages shown in the "Translate to" dropdown.
 # Key = label shown in the UI, value = language name used in the prompt.
