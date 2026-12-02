@@ -1,8 +1,11 @@
 """Unit tests for main.py (SimpleTranslatorApp)."""
 
+import json
 import os
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -268,7 +271,7 @@ class TestGetClient(unittest.TestCase):
         app._clients = {}
         with (
             patch("os.getenv", return_value="sk-ant"),
-            patch.object(main.anthropic, "Anthropic") as mock_cls,
+            patch.object(_anthropic_mock, "Anthropic") as mock_cls,
         ):
             client = app._get_client("anthropic")
             again = app._get_client("anthropic")
@@ -281,7 +284,7 @@ class TestGetClient(unittest.TestCase):
         app._clients = {}
         with (
             patch("os.getenv", return_value="sk-oai"),
-            patch.object(main.openai, "OpenAI") as mock_cls,
+            patch.object(_openai_mock, "OpenAI") as mock_cls,
         ):
             client = app._get_client("openai")
         mock_cls.assert_called_once_with(api_key="sk-oai")
@@ -293,6 +296,85 @@ class TestGetClient(unittest.TestCase):
         with patch("os.getenv", return_value=None):
             with self.assertRaises(MissingAPIKeyError):
                 app._get_client("openai")
+
+
+# Runs in a fresh interpreter (the test module itself pre-loads SDK mocks into
+# sys.modules, which would hide real import behavior). It stubs the GUI and
+# other third-party modules, records every import of anthropic/openai via a
+# meta path finder that serves fake SDK modules, then prints the SDKs imported
+# after `import main` and after `_get_client(<provider>)` as JSON.
+_LAZY_IMPORT_PROBE = textwrap.dedent(
+    """
+    import importlib.abc
+    import importlib.machinery
+    import json
+    import os
+    import sys
+    import types
+    from unittest.mock import MagicMock
+
+    for name in ("tkinter", "tkinter.ttk", "tkinter.messagebox", "pyperclip", "dotenv"):
+        sys.modules[name] = MagicMock()
+
+    SDKS = ("anthropic", "openai")
+    imported = []
+
+    class FakeSDKLoader(importlib.abc.Loader):
+        def create_module(self, spec):
+            return types.ModuleType(spec.name)
+
+        def exec_module(self, module):
+            module.Anthropic = MagicMock()
+            module.OpenAI = MagicMock()
+            module.AuthenticationError = type("AuthenticationError", (Exception,), {})
+
+    class RecordingFinder(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path, target=None):
+            if name in SDKS:
+                imported.append(name)
+                return importlib.machinery.ModuleSpec(name, FakeSDKLoader())
+            return None
+
+    sys.meta_path.insert(0, RecordingFinder())
+
+    import main
+
+    result = {"after_import_main": sorted(imported)}
+    provider = sys.argv[1]
+    app = main.SimpleTranslatorApp.__new__(main.SimpleTranslatorApp)
+    app._clients = {}
+    os.environ[main.PROVIDER_KEY_ENV[provider]] = "test-key"
+    app._get_client(provider)
+    result["after_get_client"] = sorted(imported)
+    print(json.dumps(result))
+    """
+)
+
+
+def _run_lazy_import_probe(provider):
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.run(
+        [sys.executable, "-c", _LAZY_IMPORT_PROBE, provider],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+class TestLazySDKImports(unittest.TestCase):
+    def test_importing_main_does_not_import_sdks(self):
+        result = _run_lazy_import_probe("anthropic")
+        self.assertEqual(result["after_import_main"], [])
+
+    def test_get_client_imports_only_anthropic_for_anthropic(self):
+        result = _run_lazy_import_probe("anthropic")
+        self.assertEqual(result["after_get_client"], ["anthropic"])
+
+    def test_get_client_imports_only_openai_for_openai(self):
+        result = _run_lazy_import_probe("openai")
+        self.assertEqual(result["after_get_client"], ["openai"])
 
 
 class TestLoadClipboard(unittest.TestCase):
@@ -399,14 +481,14 @@ class TestTranslate(unittest.TestCase):
 
     def test_auth_error_schedules_on_translate_done(self):
         app, root = _make_app()
-        app.client.messages.stream.side_effect = main.anthropic.AuthenticationError()
+        app.client.messages.stream.side_effect = _anthropic_mock.AuthenticationError()
         app._translate("hi")
         scheduled_callbacks = [call.args[1] for call in root.after.call_args_list if len(call.args) > 1]
         self.assertIn(app._on_translate_done, scheduled_callbacks)
 
     def test_auth_error_shows_authentication_error_dialog(self):
         app, root = _make_app()
-        app.client.messages.stream.side_effect = main.anthropic.AuthenticationError()
+        app.client.messages.stream.side_effect = _anthropic_mock.AuthenticationError()
         with patch.object(main, "messagebox") as mock_mb:
             app._translate("hi")
             _run_scheduled_callbacks(root)
@@ -415,17 +497,17 @@ class TestTranslate(unittest.TestCase):
 
     def test_stream_helper_converts_auth_error(self):
         app, _ = _make_app()
-        app.client.messages.stream.side_effect = main.anthropic.AuthenticationError("bad key")
+        app.client.messages.stream.side_effect = _anthropic_mock.AuthenticationError("bad key")
         with self.assertRaises(InvalidAPIKeyError) as ctx:
             list(app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
-        self.assertIsInstance(ctx.exception.__cause__, main.anthropic.AuthenticationError)
+        self.assertIsInstance(ctx.exception.__cause__, _anthropic_mock.AuthenticationError)
 
     def test_stream_helper_converts_auth_error_raised_mid_stream(self):
         app, _ = _make_app()
 
         def failing_stream():
             yield "partial"
-            raise main.anthropic.AuthenticationError()
+            raise _anthropic_mock.AuthenticationError()
 
         app.client.messages.stream.return_value = self._stream_ctx(failing_stream())
         chunks = []
@@ -528,14 +610,14 @@ class TestTranslateOpenAI(unittest.TestCase):
 
     def test_auth_error_schedules_on_translate_done(self):
         app, root = self._make_openai_app([])
-        app.client.chat.completions.create.side_effect = main.openai.AuthenticationError()
+        app.client.chat.completions.create.side_effect = _openai_mock.AuthenticationError()
         app._translate("hi")
         scheduled_callbacks = [call.args[1] for call in root.after.call_args_list if len(call.args) > 1]
         self.assertIn(app._on_translate_done, scheduled_callbacks)
 
     def test_auth_error_shows_authentication_error_dialog(self):
         app, root = self._make_openai_app([])
-        app.client.chat.completions.create.side_effect = main.openai.AuthenticationError()
+        app.client.chat.completions.create.side_effect = _openai_mock.AuthenticationError()
         with patch.object(main, "messagebox") as mock_mb:
             app._translate("hi")
             _run_scheduled_callbacks(root)
@@ -544,17 +626,17 @@ class TestTranslateOpenAI(unittest.TestCase):
 
     def test_stream_helper_converts_auth_error(self):
         app, _ = _make_app()
-        app.client.chat.completions.create.side_effect = main.openai.AuthenticationError("bad key")
+        app.client.chat.completions.create.side_effect = _openai_mock.AuthenticationError("bad key")
         with self.assertRaises(InvalidAPIKeyError) as ctx:
             list(app._stream_openai(app.client, "gpt-5.6", MAX_TOKENS, "hi"))
-        self.assertIsInstance(ctx.exception.__cause__, main.openai.AuthenticationError)
+        self.assertIsInstance(ctx.exception.__cause__, _openai_mock.AuthenticationError)
 
     def test_stream_helper_converts_auth_error_raised_mid_stream(self):
         app, _ = _make_app()
 
         def failing_stream():
             yield self._chunk("partial")
-            raise main.openai.AuthenticationError()
+            raise _openai_mock.AuthenticationError()
 
         app.client.chat.completions.create.return_value = failing_stream()
         chunks = []

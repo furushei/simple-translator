@@ -2,8 +2,6 @@ import argparse
 import tkinter as tk
 from tkinter import ttk, messagebox
 import pyperclip
-import anthropic
-import openai
 from dotenv import load_dotenv
 import os
 import sys
@@ -119,7 +117,13 @@ class SimpleTranslatorApp:
             return
 
     def _get_client(self, provider: str):
-        """Return (and lazily create) the SDK client for a provider."""
+        """Return (and lazily create) the SDK client for a provider.
+
+        The provider SDK is imported here, on first use, rather than at module
+        level: importing anthropic/openai takes seconds on Windows and would
+        otherwise delay the window from appearing. This runs on the
+        translation worker thread, so the UI stays responsive meanwhile.
+        """
         if provider not in self._clients:
             env_var = PROVIDER_KEY_ENV[provider]
             api_key = os.getenv(env_var)
@@ -129,8 +133,12 @@ class SimpleTranslatorApp:
                     "Add it to your .env file to use this model."
                 )
             if provider == "openai":
+                import openai
+
                 self._clients[provider] = openai.OpenAI(api_key=api_key)
             else:
+                import anthropic
+
                 self._clients[provider] = anthropic.Anthropic(api_key=api_key)
         return self._clients[provider]
 
@@ -321,6 +329,9 @@ class SimpleTranslatorApp:
 
     def _stream_anthropic(self, client, model: str, max_tokens: int, prompt: str):
         """Yield text chunks from the Anthropic Messages streaming API."""
+        # Already loaded by _get_client, so this is just a module lookup.
+        import anthropic
+
         try:
             with client.messages.stream(
                 model=model,
@@ -333,6 +344,9 @@ class SimpleTranslatorApp:
 
     def _stream_openai(self, client, model: str, max_tokens: int, prompt: str):
         """Yield text chunks from the OpenAI Chat Completions streaming API."""
+        # Already loaded by _get_client, so this is just a module lookup.
+        import openai
+
         try:
             stream = client.chat.completions.create(
                 model=model,
