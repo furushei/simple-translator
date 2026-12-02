@@ -46,14 +46,15 @@ are defined in [`config.toml`](config.toml). Edit this file to change the
 options shown in the app without modifying the source code:
 
 ```toml
-default_model = "claude-haiku-4-5"
+default_model = "claude-haiku-5-5"
 models = [
-    "claude-opus-4-8",
-    "claude-sonnet-4-6",
-    "claude-haiku-4-5",
-    "gpt-5.6",
-    "gpt-5.6-terra",
-    "gpt-5.6-luna",
+    "claude-fable-5-2",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6-luna",
 ]
 max_tokens = 2048
 max_tokens_options = [512, 1024, 2048, 4096, 8192]
@@ -65,9 +66,9 @@ English = "English"
 
 The API provider is inferred from the model id prefix: `claude-*` models use
 the Anthropic API (`ANTHROPIC_API_KEY`) and `gpt-*` models use the OpenAI API
-(`OPENAI_API_KEY`). `gpt-5.6` is an alias for `gpt-5.6-sol`.
+(`OPENAI_API_KEY`).
 
-Note: for GPT-5.6 models, the max-tokens budget also covers the model's
+Note: for GPT models, the max-tokens budget also covers the model's
 internal reasoning tokens, so a small value can leave no room for visible
 output. A Max Tokens value of 2048 or higher is recommended for GPT models.
 
