@@ -50,6 +50,7 @@ from main import (  # noqa: E402
     MODEL_NAMES,
     MAX_TOKENS_OPTIONS,
     DEFAULT_CONFIG,
+    InvalidAPIKeyError,
     MissingAPIKeyError,
     infer_provider,
     load_config,
@@ -91,6 +92,13 @@ def _make_app(api_key="test-api-key"):
     app.client = MagicMock()
     app._clients = {"anthropic": app.client, "openai": app.client}
     return app, root
+
+
+def _run_scheduled_callbacks(root):
+    """Run the UI callbacks that were scheduled via ``root.after``."""
+    for call in root.after.call_args_list:
+        if len(call.args) > 1:
+            call.args[1](*call.args[2:])
 
 
 # ---------------------------------------------------------------------------
@@ -396,6 +404,51 @@ class TestTranslate(unittest.TestCase):
         scheduled_callbacks = [call.args[1] for call in root.after.call_args_list if len(call.args) > 1]
         self.assertIn(app._on_translate_done, scheduled_callbacks)
 
+    def test_auth_error_shows_authentication_error_dialog(self):
+        app, root = _make_app()
+        app.client.messages.stream.side_effect = main.anthropic.AuthenticationError()
+        with patch.object(main, "messagebox") as mock_mb:
+            app._translate("hi")
+            _run_scheduled_callbacks(root)
+        mock_mb.showerror.assert_called_once()
+        self.assertEqual(mock_mb.showerror.call_args.args[0], "Authentication Error")
+
+    def test_stream_helper_converts_auth_error(self):
+        app, _ = _make_app()
+        app.client.messages.stream.side_effect = main.anthropic.AuthenticationError("bad key")
+        with self.assertRaises(InvalidAPIKeyError) as ctx:
+            list(app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
+        self.assertIsInstance(ctx.exception.__cause__, main.anthropic.AuthenticationError)
+
+    def test_stream_helper_converts_auth_error_raised_mid_stream(self):
+        app, _ = _make_app()
+
+        def failing_stream():
+            yield "partial"
+            raise main.anthropic.AuthenticationError()
+
+        app.client.messages.stream.return_value = self._stream_ctx(failing_stream())
+        chunks = []
+        with self.assertRaises(InvalidAPIKeyError):
+            for chunk in app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"):
+                chunks.append(chunk)
+        self.assertEqual(chunks, ["partial"])
+
+    def test_stream_helper_does_not_convert_other_errors(self):
+        app, _ = _make_app()
+        app.client.messages.stream.side_effect = ValueError("boom")
+        with self.assertRaises(ValueError):
+            list(app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
+
+    def test_generic_error_shows_generic_error_dialog(self):
+        app, root = _make_app()
+        app.client.messages.stream.side_effect = Exception("network failure")
+        with patch.object(main, "messagebox") as mock_mb:
+            app._translate("hi")
+            _run_scheduled_callbacks(root)
+        mock_mb.showerror.assert_called_once()
+        self.assertEqual(mock_mb.showerror.call_args.args[0], "Error")
+
     def test_generic_error_schedules_on_translate_done(self):
         app, root = _make_app()
         app.client.messages.stream.side_effect = Exception("network failure")
@@ -480,6 +533,36 @@ class TestTranslateOpenAI(unittest.TestCase):
         scheduled_callbacks = [call.args[1] for call in root.after.call_args_list if len(call.args) > 1]
         self.assertIn(app._on_translate_done, scheduled_callbacks)
 
+    def test_auth_error_shows_authentication_error_dialog(self):
+        app, root = self._make_openai_app([])
+        app.client.chat.completions.create.side_effect = main.openai.AuthenticationError()
+        with patch.object(main, "messagebox") as mock_mb:
+            app._translate("hi")
+            _run_scheduled_callbacks(root)
+        mock_mb.showerror.assert_called_once()
+        self.assertEqual(mock_mb.showerror.call_args.args[0], "Authentication Error")
+
+    def test_stream_helper_converts_auth_error(self):
+        app, _ = _make_app()
+        app.client.chat.completions.create.side_effect = main.openai.AuthenticationError("bad key")
+        with self.assertRaises(InvalidAPIKeyError) as ctx:
+            list(app._stream_openai(app.client, "gpt-5.6", MAX_TOKENS, "hi"))
+        self.assertIsInstance(ctx.exception.__cause__, main.openai.AuthenticationError)
+
+    def test_stream_helper_converts_auth_error_raised_mid_stream(self):
+        app, _ = _make_app()
+
+        def failing_stream():
+            yield self._chunk("partial")
+            raise main.openai.AuthenticationError()
+
+        app.client.chat.completions.create.return_value = failing_stream()
+        chunks = []
+        with self.assertRaises(InvalidAPIKeyError):
+            for chunk in app._stream_openai(app.client, "gpt-5.6", MAX_TOKENS, "hi"):
+                chunks.append(chunk)
+        self.assertEqual(chunks, ["partial"])
+
     def test_does_not_touch_anthropic_path(self):
         app, _ = self._make_openai_app([])
         app._translate("hi")
@@ -493,10 +576,7 @@ class TestTranslateOpenAI(unittest.TestCase):
             patch.object(main, "messagebox") as mock_mb,
         ):
             app._translate("hi")
-            # Run the deferred UI callbacks scheduled via root.after.
-            for call in root.after.call_args_list:
-                if len(call.args) > 1:
-                    call.args[1](*call.args[2:])
+            _run_scheduled_callbacks(root)
         mock_mb.showerror.assert_called_once()
         scheduled_callbacks = [call.args[1] for call in root.after.call_args_list if len(call.args) > 1]
         self.assertIn(app._on_translate_done, scheduled_callbacks)
