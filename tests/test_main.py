@@ -45,6 +45,7 @@ sys.modules["dotenv"] = MagicMock()
 # Now it is safe to import main
 # ---------------------------------------------------------------------------
 import main  # noqa: E402
+from providers import anthropic_provider, openai_provider  # noqa: E402
 from main import (  # noqa: E402
     SimpleTranslatorApp,
     LANGUAGE_PROMPTS,
@@ -55,6 +56,9 @@ from main import (  # noqa: E402
     DEFAULT_CONFIG,
     InvalidAPIKeyError,
     MissingAPIKeyError,
+    PROVIDER_KEY_ENV,
+    PROVIDER_MODULES,
+    get_provider,
     infer_provider,
     load_config,
 )
@@ -263,6 +267,28 @@ class TestInferProvider(unittest.TestCase):
 
     def test_unknown_models_default_to_anthropic(self):
         self.assertEqual(infer_provider("custom-model"), "anthropic")
+
+
+class TestGetProvider(unittest.TestCase):
+    def test_returns_anthropic_provider(self):
+        self.assertIs(get_provider("anthropic"), anthropic_provider)
+
+    def test_returns_openai_provider(self):
+        self.assertIs(get_provider("openai"), openai_provider)
+
+    def test_every_provider_has_a_module(self):
+        self.assertEqual(set(PROVIDER_MODULES), set(PROVIDER_KEY_ENV))
+
+    def test_provider_modules_implement_interface(self):
+        for name in PROVIDER_MODULES:
+            with self.subTest(provider=name):
+                provider = get_provider(name)
+                self.assertTrue(callable(provider.create_client))
+                self.assertTrue(callable(provider.stream))
+
+    def test_unknown_provider_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            get_provider("unknown")
 
 
 class TestGetClient(unittest.TestCase):
@@ -499,7 +525,7 @@ class TestTranslate(unittest.TestCase):
         app, _ = _make_app()
         app.client.messages.stream.side_effect = _anthropic_mock.AuthenticationError("bad key")
         with self.assertRaises(InvalidAPIKeyError) as ctx:
-            list(app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
+            list(anthropic_provider.stream(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
         self.assertIsInstance(ctx.exception.__cause__, _anthropic_mock.AuthenticationError)
 
     def test_stream_helper_converts_auth_error_raised_mid_stream(self):
@@ -512,7 +538,7 @@ class TestTranslate(unittest.TestCase):
         app.client.messages.stream.return_value = self._stream_ctx(failing_stream())
         chunks = []
         with self.assertRaises(InvalidAPIKeyError):
-            for chunk in app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"):
+            for chunk in anthropic_provider.stream(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"):
                 chunks.append(chunk)
         self.assertEqual(chunks, ["partial"])
 
@@ -520,7 +546,7 @@ class TestTranslate(unittest.TestCase):
         app, _ = _make_app()
         app.client.messages.stream.side_effect = ValueError("boom")
         with self.assertRaises(ValueError):
-            list(app._stream_anthropic(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
+            list(anthropic_provider.stream(app.client, DEFAULT_MODEL, MAX_TOKENS, "hi"))
 
     def test_generic_error_shows_generic_error_dialog(self):
         app, root = _make_app()
@@ -628,7 +654,7 @@ class TestTranslateOpenAI(unittest.TestCase):
         app, _ = _make_app()
         app.client.chat.completions.create.side_effect = _openai_mock.AuthenticationError("bad key")
         with self.assertRaises(InvalidAPIKeyError) as ctx:
-            list(app._stream_openai(app.client, "gpt-5.6", MAX_TOKENS, "hi"))
+            list(openai_provider.stream(app.client, "gpt-5.6", MAX_TOKENS, "hi"))
         self.assertIsInstance(ctx.exception.__cause__, _openai_mock.AuthenticationError)
 
     def test_stream_helper_converts_auth_error_raised_mid_stream(self):
@@ -641,7 +667,7 @@ class TestTranslateOpenAI(unittest.TestCase):
         app.client.chat.completions.create.return_value = failing_stream()
         chunks = []
         with self.assertRaises(InvalidAPIKeyError):
-            for chunk in app._stream_openai(app.client, "gpt-5.6", MAX_TOKENS, "hi"):
+            for chunk in openai_provider.stream(app.client, "gpt-5.6", MAX_TOKENS, "hi"):
                 chunks.append(chunk)
         self.assertEqual(chunks, ["partial"])
 
