@@ -1,5 +1,7 @@
 # Simple Translator
 
+[![Tests](https://github.com/furushei/simple-translator/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/furushei/simple-translator/actions/workflows/test.yml)
+
 Simple translator using the Claude and OpenAI APIs. This application allows you to translate text entered manually, pasted from the clipboard, or loaded from the clipboard at startup, then copy the translated text back to the clipboard.
 
 ## Requirements
