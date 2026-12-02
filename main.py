@@ -91,6 +91,14 @@ class MissingAPIKeyError(Exception):
     """Raised when translating with a model whose provider key is not set."""
 
 
+class InvalidAPIKeyError(Exception):
+    """Raised when the provider rejects the configured API key.
+
+    Each provider's stream helper translates its SDK-specific authentication
+    error into this exception, so callers don't need to reference the SDKs.
+    """
+
+
 class SimpleTranslatorApp:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -313,27 +321,33 @@ class SimpleTranslatorApp:
 
     def _stream_anthropic(self, client, model: str, max_tokens: int, prompt: str):
         """Yield text chunks from the Anthropic Messages streaming API."""
-        with client.messages.stream(
-            model=model,
-            max_tokens=max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-        ) as stream:
-            yield from stream.text_stream
+        try:
+            with client.messages.stream(
+                model=model,
+                max_tokens=max_tokens,
+                messages=[{"role": "user", "content": prompt}],
+            ) as stream:
+                yield from stream.text_stream
+        except anthropic.AuthenticationError as e:
+            raise InvalidAPIKeyError(str(e)) from e
 
     def _stream_openai(self, client, model: str, max_tokens: int, prompt: str):
         """Yield text chunks from the OpenAI Chat Completions streaming API."""
-        stream = client.chat.completions.create(
-            model=model,
-            # GPT-5+ reasoning models reject the deprecated max_tokens param.
-            max_completion_tokens=max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-            stream=True,
-        )
-        for chunk in stream:
-            # Skip role-only deltas, empty-choices chunks, and the final
-            # chunk whose delta.content is None.
-            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+        try:
+            stream = client.chat.completions.create(
+                model=model,
+                # GPT-5+ reasoning models reject the deprecated max_tokens param.
+                max_completion_tokens=max_tokens,
+                messages=[{"role": "user", "content": prompt}],
+                stream=True,
+            )
+            for chunk in stream:
+                # Skip role-only deltas, empty-choices chunks, and the final
+                # chunk whose delta.content is None.
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except openai.AuthenticationError as e:
+            raise InvalidAPIKeyError(str(e)) from e
 
     def _translate(self, source: str):
         """Call the translation API and stream the result (runs in background thread)."""
@@ -365,7 +379,7 @@ class SimpleTranslatorApp:
                 lambda msg=str(e): messagebox.showerror("API Key Missing", msg),
             )
             self.root.after(0, self._on_translate_done)
-        except (anthropic.AuthenticationError, openai.AuthenticationError):
+        except InvalidAPIKeyError:
             self.root.after(
                 0,
                 lambda: messagebox.showerror(
