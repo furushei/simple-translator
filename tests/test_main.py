@@ -114,7 +114,7 @@ def _run_scheduled_callbacks(root):
 
 class TestConstants(unittest.TestCase):
     def test_default_model(self):
-        self.assertEqual(DEFAULT_MODEL, "claude-haiku-4-5")
+        self.assertEqual(DEFAULT_MODEL, "claude-haiku-5-5")
 
     def test_max_tokens(self):
         self.assertEqual(MAX_TOKENS, 2048)

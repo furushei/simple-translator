@@ -20,14 +20,15 @@ CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.t
 # Built-in defaults used when config.toml is missing, invalid, or incomplete.
 DEFAULT_CONFIG = {
     "models": [
-        "claude-opus-4-8",
-        "claude-sonnet-4-6",
-        "claude-haiku-4-5",
-        "gpt-5.6",
-        "gpt-5.6-terra",
-        "gpt-5.6-luna",
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
     ],
-    "default_model": "claude-haiku-4-5",
+    "default_model": "claude-haiku-5-5",
     "max_tokens": 2048,
     "max_tokens_options": [512, 1024, 2048, 4096, 8192],
     "languages": {
