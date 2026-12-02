@@ -1,4 +1,5 @@
 import argparse
+import importlib
 import tkinter as tk
 from tkinter import ttk, messagebox
 import pyperclip
@@ -7,6 +8,8 @@ import os
 import sys
 import threading
 import tomllib
+
+from providers.errors import InvalidAPIKeyError
 
 load_dotenv()
 
@@ -85,16 +88,27 @@ def infer_provider(model_id: str) -> str:
     return "anthropic"
 
 
+# Provider name -> module implementing it (see the providers package).
+PROVIDER_MODULES = {
+    "anthropic": "providers.anthropic_provider",
+    "openai": "providers.openai_provider",
+}
+
+
+def get_provider(name: str):
+    """Return the provider module for a provider name, importing it on first use.
+
+    This is the only place the provider SDKs get loaded: each provider module
+    imports its SDK at module level, and importing anthropic/openai takes
+    seconds on Windows, so they are deferred until a provider is first used
+    instead of delaying the window from appearing. Later calls return the
+    already-imported module.
+    """
+    return importlib.import_module(PROVIDER_MODULES[name])
+
+
 class MissingAPIKeyError(Exception):
     """Raised when translating with a model whose provider key is not set."""
-
-
-class InvalidAPIKeyError(Exception):
-    """Raised when the provider rejects the configured API key.
-
-    Each provider's stream helper translates its SDK-specific authentication
-    error into this exception, so callers don't need to reference the SDKs.
-    """
 
 
 class SimpleTranslatorApp:
@@ -119,10 +133,9 @@ class SimpleTranslatorApp:
     def _get_client(self, provider: str):
         """Return (and lazily create) the SDK client for a provider.
 
-        The provider SDK is imported here, on first use, rather than at module
-        level: importing anthropic/openai takes seconds on Windows and would
-        otherwise delay the window from appearing. This runs on the
-        translation worker thread, so the UI stays responsive meanwhile.
+        The first call for a provider loads its SDK via get_provider. This
+        runs on the translation worker thread, so the UI stays responsive
+        meanwhile.
         """
         if provider not in self._clients:
             env_var = PROVIDER_KEY_ENV[provider]
@@ -132,14 +145,7 @@ class SimpleTranslatorApp:
                     f"{env_var} is not set. "
                     "Add it to your .env file to use this model."
                 )
-            if provider == "openai":
-                import openai
-
-                self._clients[provider] = openai.OpenAI(api_key=api_key)
-            else:
-                import anthropic
-
-                self._clients[provider] = anthropic.Anthropic(api_key=api_key)
+            self._clients[provider] = get_provider(provider).create_client(api_key)
         return self._clients[provider]
 
     def _build_ui(self):
@@ -327,42 +333,6 @@ class SimpleTranslatorApp:
         thread = threading.Thread(target=self._translate, args=(source,), daemon=True)
         thread.start()
 
-    def _stream_anthropic(self, client, model: str, max_tokens: int, prompt: str):
-        """Yield text chunks from the Anthropic Messages streaming API."""
-        # Already loaded by _get_client, so this is just a module lookup.
-        import anthropic
-
-        try:
-            with client.messages.stream(
-                model=model,
-                max_tokens=max_tokens,
-                messages=[{"role": "user", "content": prompt}],
-            ) as stream:
-                yield from stream.text_stream
-        except anthropic.AuthenticationError as e:
-            raise InvalidAPIKeyError(str(e)) from e
-
-    def _stream_openai(self, client, model: str, max_tokens: int, prompt: str):
-        """Yield text chunks from the OpenAI Chat Completions streaming API."""
-        # Already loaded by _get_client, so this is just a module lookup.
-        import openai
-
-        try:
-            stream = client.chat.completions.create(
-                model=model,
-                # GPT-5+ reasoning models reject the deprecated max_tokens param.
-                max_completion_tokens=max_tokens,
-                messages=[{"role": "user", "content": prompt}],
-                stream=True,
-            )
-            for chunk in stream:
-                # Skip role-only deltas, empty-choices chunks, and the final
-                # chunk whose delta.content is None.
-                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
-        except openai.AuthenticationError as e:
-            raise InvalidAPIKeyError(str(e)) from e
-
     def _translate(self, source: str):
         """Call the translation API and stream the result (runs in background thread)."""
         target_lang = LANGUAGE_PROMPTS[self.lang_var.get()]
@@ -375,12 +345,8 @@ class SimpleTranslatorApp:
 
         try:
             client = self._get_client(provider)
-            if provider == "openai":
-                stream_fn = self._stream_openai
-            else:
-                stream_fn = self._stream_anthropic
             self.root.after(0, lambda: self.status_var.set("Translating..."))
-            for text_chunk in stream_fn(
+            for text_chunk in get_provider(provider).stream(
                 client, model, self.max_tokens_var.get(), prompt
             ):
                 self.root.after(0, self._append_result, text_chunk)
